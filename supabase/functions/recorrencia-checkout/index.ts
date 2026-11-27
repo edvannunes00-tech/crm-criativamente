@@ -185,7 +185,12 @@ Deno.serve(async (req: Request) => {
         valores: { mensal: ctx.produto.recorrencia_valor_mensal, anual: ctx.produto.recorrencia_valor_anual },
         assinatura: a ? {
           periodicidade: a.periodicidade, valor: a.valor, status_financeiro: a.status_financeiro, proxima_cobranca_em: a.proxima_cobranca_em,
-          metodo: a.provider_subscription_id ? "cartao" : "pix",
+          // Metodo escolhido de verdade (coluna propria, desde 27/11) -- NUNCA mais
+          // inferido por provider_subscription_id (bug real: uma tentativa de cartao
+          // que falhava antes de chegar no Mercado Pago ficava com esse campo nulo
+          // pra sempre, e a pagina concluia errado que o cliente tinha escolhido Pix).
+          metodo: a.metodo_escolhido ?? (a.provider_subscription_id ? "cartao" : null),
+          enviado_ao_provedor: Boolean(a.provider_subscription_id),
         } : null,
         pix_mes_atual: pixMesAtual ? { id: pixMesAtual.id, status: pixMesAtual.status, competencia: pixMesAtual.competencia, valor: Number(pixMesAtual.valor), qr_code: pixMesAtual.qr_code, qr_code_base64: pixMesAtual.qr_code_base64 } : null,
         assinou_contrato: Boolean(dc?.assinatura_confirmada_em),
@@ -221,12 +226,12 @@ Deno.serve(async (req: Request) => {
     if (!contrato) return json({ ok: false, motivo: "link_indisponivel" });
 
     if (a) {
-      await db.from("assinaturas_recorrentes").update({ periodicidade, valor, plano: ctx.produto.recorrencia_tipo }).eq("id", a.id);
-      a = { ...a, periodicidade, valor };
+      await db.from("assinaturas_recorrentes").update({ periodicidade, valor, plano: ctx.produto.recorrencia_tipo, metodo_escolhido: metodo }).eq("id", a.id);
+      a = { ...a, periodicidade, valor, metodo_escolhido: metodo };
     } else {
       const { data: nova, error: errIns } = await db.from("assinaturas_recorrentes").insert({
         empresa_id: ctx.link.empresa_id, contrato_id: ctx.link.contrato_id, contato_id: contrato.contato_id,
-        produto_id: ctx.produto.id, periodicidade, valor, plano: ctx.produto.recorrencia_tipo,
+        produto_id: ctx.produto.id, periodicidade, valor, plano: ctx.produto.recorrencia_tipo, metodo_escolhido: metodo,
       }).select("*").single();
       if (errIns || !nova) return json({ ok: false, motivo: "erro_interno" });
       a = nova;

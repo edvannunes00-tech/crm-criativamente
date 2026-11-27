@@ -407,6 +407,17 @@
     const LINK_VOLTAR = '<button type="button" class="btn-ghost btn-block mt-4" id="btnReabrirDados" style="font-size:12.5px; text-decoration:underline;">Voltar e corrigir meus dados</button>';
     function ligarVoltar() { const b = document.getElementById('btnReabrirDados'); if (b) b.addEventListener('click', reabrirDados); }
 
+    // Pedido do dono (27/11): a única forma de trocar cartão<->Pix era "Voltar e
+    // corrigir meus dados", que reabre o formulário inteiro (nome, CPF, endereço
+    // etc.) só pra trocar a forma de pagamento — drástico demais e confuso. Este
+    // botão leva direto pra tela de escolha do método, sem mexer nos dados já
+    // confirmados.
+    const BOTAO_TROCAR_METODO = '<button type="button" class="btn-ghost btn-block mt-2" id="btnTrocarMetodo" style="font-size:12.5px; text-decoration:underline;">Trocar forma de pagamento</button>';
+    function ligarTrocarMetodo(periodicidade, valor) {
+      const b = document.getElementById('btnTrocarMetodo');
+      if (b) b.addEventListener('click', () => renderEscolhaMetodo(periodicidade, valor));
+    }
+
     async function chamarCheckout(acao, extra = {}) {
       const resp = await fetch(CHECKOUT_URL, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -459,7 +470,7 @@
           return;
         }
         if (pg && pg.status === 'pendente' && pg.qr_code_base64) {
-          renderPixRecorrencia(pg);
+          renderPixRecorrencia(pg, a.periodicidade, a.valor);
           return;
         }
         // Mês ainda não gerado (1ª visita do mês, ou recém virou o mês).
@@ -469,9 +480,11 @@
             <p style="font-size:14px; line-height:1.6;">Sua mensalidade (${formatarMoeda(a.valor)}) deste mês ainda não foi gerada.</p>
             <button class="btn btn-primary btn-block mt-4" id="btnGerarPixMes">Gerar Pix deste mês</button>
             <p class="erro-msg hidden" id="erroPixMes" style="color:var(--status-erro); font-size:12.5px; margin-top:8px;"></p>
+            ${BOTAO_TROCAR_METODO}
             ${LINK_VOLTAR}
           </div>`;
         ligarVoltar();
+        ligarTrocarMetodo(a.periodicidade, a.valor);
         document.getElementById('btnGerarPixMes').addEventListener('click', async (e) => {
           const btn = e.target; btn.disabled = true; btn.textContent = 'Gerando...';
           const r = await chamarCheckout('cobrar-pix-mes').catch(() => null);
@@ -492,6 +505,18 @@
         } else {
           renderAssinatura(true);
         }
+        return;
+      }
+
+      // Cartão escolhido mas a tentativa nunca chegou a sair daqui pro Mercado
+      // Pago (Brick não tokenizou, conexão caiu, etc.) — 'enviado_ao_provedor'
+      // é a prova de que o Preapproval foi criado de verdade lá. Sem isso,
+      // "aguardar confirmação" é um beco sem saída: não existe nada rodando no
+      // Mercado Pago pra confirmar. Deixa tentar o cartão de novo direto (e
+      // cobre também o caso raro de método ambíguo em dado antigo, antes desta
+      // correção — bug real reportado em 27/11).
+      if (a && a.metodo !== 'pix' && a.status_financeiro === 'aguardando_pagamento' && !a.enviado_ao_provedor) {
+        renderBrickRecorrencia(a.periodicidade, a.valor);
         return;
       }
 
@@ -549,10 +574,10 @@
         </div>`;
       document.getElementById('linkVoltarEscolha').addEventListener('click', (e) => { e.preventDefault(); renderPagamento(); });
       document.getElementById('btnMetodoCartao').addEventListener('click', () => renderBrickRecorrencia(periodicidade, valor));
-      document.getElementById('btnMetodoPix').addEventListener('click', () => iniciarPixRecorrencia(periodicidade));
+      document.getElementById('btnMetodoPix').addEventListener('click', () => iniciarPixRecorrencia(periodicidade, valor));
     }
 
-    async function iniciarPixRecorrencia(periodicidade) {
+    async function iniciarPixRecorrencia(periodicidade, valor) {
       const rotulo = cabecalhoPasso(6, 'pagamento', 'Como vamos cobrar a recorrência?');
       conteudo.innerHTML = `${rotulo}<div class="skeleton" style="height:160px;"></div>`;
       const r = await chamarCheckout('iniciar', { periodicidade, metodo: 'pix' }).catch(() => null);
@@ -562,10 +587,10 @@
         return;
       }
       pollingPagamento = 0;
-      renderPixRecorrencia(r.pagamento);
+      renderPixRecorrencia(r.pagamento, periodicidade, valor);
     }
 
-    function renderPixRecorrencia(pg) {
+    function renderPixRecorrencia(pg, periodicidade, valor) {
       const rotulo = cabecalhoPasso(6, 'pagamento', 'Como vamos cobrar a recorrência?');
       conteudo.innerHTML = `
         ${rotulo}
@@ -579,9 +604,11 @@
             <button type="button" class="btn btn-secondary" id="btnCopiarPixRecorrencia">Copiar</button>
           </div>
           <button class="btn btn-primary btn-block mt-4" id="btnVerificarPixRecorrencia">Verificar pagamento</button>
+          ${periodicidade ? BOTAO_TROCAR_METODO : ''}
           ${LINK_VOLTAR}
         </div>`;
       ligarVoltar();
+      if (periodicidade) ligarTrocarMetodo(periodicidade, valor);
       document.getElementById('btnCopiarPixRecorrencia').addEventListener('click', async () => {
         const campo = document.getElementById('recorrenciaPixCopiaCola');
         try { await navigator.clipboard.writeText(pg.qr_code || ''); document.getElementById('btnCopiarPixRecorrencia').textContent = 'Copiado!'; }
@@ -614,9 +641,11 @@
           <p style="font-size:14px; font-weight:700; margin-bottom:6px;">Dados do cartão</p>
           <div id="recorrenciaBrickContainer"></div>
           <p class="erro-msg hidden" id="erroRecorrencia" style="color:var(--status-erro); font-size:12.5px; margin-top:8px;"></p>
+          ${BOTAO_TROCAR_METODO}
           ${LINK_VOLTAR}
         </div>`;
       ligarVoltar();
+      ligarTrocarMetodo(periodicidade, valor);
       const brickContainer = document.getElementById('recorrenciaBrickContainer');
       const erro = document.getElementById('erroRecorrencia');
       try {
