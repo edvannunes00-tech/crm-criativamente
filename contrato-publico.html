@@ -37,6 +37,13 @@
     .contrato-texto h4 { font-size: 12px; margin: 14px 0 4px; text-transform: uppercase; letter-spacing: 0.03em; }
     .contrato-texto h4:first-child { margin-top: 0; }
     .contrato-texto p { margin: 0 0 4px; white-space: pre-line; }
+
+    /* Popup de confirmação ao escolher Pix (recorrência) -- reforça a
+       recomendação de cartão sem bloquear o Pix. */
+    .popup-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.72); display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 50; }
+    .popup-card { background: var(--near-black); border: 1px solid var(--line-strong); border-radius: var(--radius); padding: var(--space-5); max-width: 380px; width: 100%; }
+    .popup-card p { font-size: 13.5px; line-height: 1.6; color: var(--gray-1); margin: 0 0 var(--space-4); }
+    .popup-card p strong { color: var(--white); }
   </style>
 </head>
 <body>
@@ -590,7 +597,24 @@
         </div>`;
       document.getElementById('linkVoltarEscolha').addEventListener('click', (e) => { e.preventDefault(); renderPagamento(); });
       document.getElementById('btnMetodoCartao').addEventListener('click', () => renderBrickRecorrencia(periodicidade, valor));
-      document.getElementById('btnMetodoPix').addEventListener('click', () => iniciarPixRecorrencia(periodicidade, valor));
+      document.getElementById('btnMetodoPix').addEventListener('click', () => abrirPopupConfirmaPix(periodicidade, valor));
+    }
+
+    // Pedido do dono: ao clicar em Pix, reforçar mais uma vez a recomendação de
+    // cartão antes de seguir -- sem bloquear o Pix, só uma confirmação a mais.
+    function abrirPopupConfirmaPix(periodicidade, valor) {
+      const overlay = document.createElement('div');
+      overlay.className = 'popup-overlay';
+      overlay.innerHTML = `
+        <div class="popup-card">
+          <p><strong>Tem certeza que quer pagar com Pix?</strong><br>Por ser uma cobrança recorrente, o cartão de crédito é mais prático: a cobrança acontece sozinha todo mês. No Pix, você precisa voltar a este link mensalmente para gerar e pagar o código.</p>
+          <button class="btn btn-secondary btn-block" id="btnPopupSeguirPix">Seguir com Pix</button>
+          <button class="btn btn-primary btn-block mt-2" id="btnPopupPagarCartao">Pagar com cartão</button>
+        </div>`;
+      document.body.appendChild(overlay);
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+      document.getElementById('btnPopupSeguirPix').addEventListener('click', () => { overlay.remove(); iniciarPixRecorrencia(periodicidade, valor); });
+      document.getElementById('btnPopupPagarCartao').addEventListener('click', () => { overlay.remove(); renderBrickRecorrencia(periodicidade, valor); });
     }
 
     async function iniciarPixRecorrencia(periodicidade, valor) {
