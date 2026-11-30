@@ -420,6 +420,10 @@
     // botão leva direto pra tela de escolha do método, sem mexer nos dados já
     // confirmados.
     const BOTAO_TROCAR_METODO = '<button type="button" class="btn-ghost btn-block mt-2" id="btnTrocarMetodo" style="font-size:12.5px; text-decoration:underline;">Trocar forma de pagamento</button>';
+    // Pedido do dono: quem já escolheu Pix antes (não passa mais pela tela de
+    // escolha/popup) também vê um lembrete da recomendação de cartão, nas telas
+    // de gerar/pagar o Pix do mês.
+    const NOTA_RECOMENDA_CARTAO = '<p class="text-muted" style="font-size:11.5px; line-height:1.6; margin-top:10px;">Lembrete: por ser uma cobrança recorrente, o cartão de crédito é mais prático — a cobrança acontece sozinha todo mês, sem você precisar voltar aqui.</p>';
     function ligarTrocarMetodo(periodicidade, valor) {
       const b = document.getElementById('btnTrocarMetodo');
       if (b) b.addEventListener('click', () => renderEscolhaMetodo(periodicidade, valor));
@@ -502,6 +506,7 @@
             <p style="font-size:14px; line-height:1.6;">Sua mensalidade (${formatarMoeda(a.valor)}) deste mês ainda não foi gerada.</p>
             <button class="btn btn-primary btn-block mt-4" id="btnGerarPixMes">Gerar Pix deste mês</button>
             <p class="erro-msg hidden" id="erroPixMes" style="color:var(--status-erro); font-size:12.5px; margin-top:8px;"></p>
+            ${NOTA_RECOMENDA_CARTAO}
             ${BOTAO_TROCAR_METODO}
             ${LINK_VOLTAR}
           </div>`;
@@ -644,6 +649,7 @@
             <button type="button" class="btn btn-secondary" id="btnCopiarPixRecorrencia">Copiar</button>
           </div>
           <button class="btn btn-primary btn-block mt-4" id="btnVerificarPixRecorrencia">Verificar pagamento</button>
+          ${NOTA_RECOMENDA_CARTAO}
           ${periodicidade ? BOTAO_TROCAR_METODO : ''}
           ${LINK_VOLTAR}
         </div>`;
@@ -882,6 +888,7 @@
               <button type="button" class="btn btn-secondary" id="btnCopiarPixJaAssinado">Copiar</button>
             </div>
             <button class="btn btn-primary btn-block mt-4" id="btnVerificarPixJaAssinado">Verificar pagamento</button>
+            ${NOTA_RECOMENDA_CARTAO}
           </div>`;
         document.getElementById('btnCopiarPixJaAssinado').addEventListener('click', async () => {
           const campo = document.getElementById('recJaAssPixCopiaCola');
@@ -897,6 +904,7 @@
           <p style="font-size:14px; line-height:1.6;">Sua mensalidade (${formatarMoeda(st.assinatura.valor)}) deste mês ainda não foi gerada.</p>
           <button class="btn btn-primary btn-block mt-4" id="btnGerarPixMesJaAssinado">Gerar Pix deste mês</button>
           <p class="erro-msg hidden" id="erroPixMesJaAssinado" style="color:var(--status-erro); font-size:12.5px; margin-top:8px;"></p>
+          ${NOTA_RECOMENDA_CARTAO}
         </div>`;
       document.getElementById('btnGerarPixMesJaAssinado').addEventListener('click', async (e) => {
         const btn = e.target; btn.disabled = true; btn.textContent = 'Gerando...';
