@@ -582,10 +582,10 @@
         ${rotulo}
         <div class="card">
           <p style="font-size:14px; font-weight:700; margin-bottom:6px;">${formatarMoeda(valor)} ${periodicidade === 'anual' ? '/ ano' : '/ mês'}</p>
-          <p class="text-muted" style="font-size:13px; line-height:1.6; margin-bottom:14px;">Como você prefere pagar?</p>
-          <button class="btn btn-primary btn-block" id="btnMetodoCartao">Cartão de crédito</button>
+          <p class="text-muted" style="font-size:13px; line-height:1.6; margin-bottom:6px;">Como você prefere pagar?</p>
+          <p class="text-muted" style="font-size:11.5px; line-height:1.6; margin-bottom:14px;">Por ser um pagamento recorrente, o cartão de crédito é o mais indicado: a cobrança acontece sozinha todo mês, sem você precisar fazer nada. O Pix também é aceito, mas exige voltar a este link todo mês para gerar e pagar o código.</p>
+          <button class="btn btn-primary btn-block" id="btnMetodoCartao">Cartão de crédito <span style="font-weight:400; font-size:11.5px; opacity:.85;">(recomendado)</span></button>
           <button class="btn btn-secondary btn-block mt-2" id="btnMetodoPix">Pix</button>
-          ${periodicidade === 'mensal' ? '<p class="text-muted mt-2" style="font-size:11.5px; line-height:1.6;">No Pix, a mensalidade é gerada mês a mês: volte a este link quando chegar a hora de pagar a próxima.</p>' : ''}
           <p class="mt-4" style="margin:0;"><a href="#" id="linkVoltarEscolha" style="font-size:12.5px;">← Voltar</a></p>
         </div>`;
       document.getElementById('linkVoltarEscolha').addEventListener('click', (e) => { e.preventDefault(); renderPagamento(); });
