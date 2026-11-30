@@ -442,12 +442,26 @@
       return 'Manutenção e suporte para o seu site.';
     }
 
-    async function renderPagamento() {
+    // Pedido do dono: "aparece o pix mas 3 seg depois atualiza" -- o polling de
+    // status (a cada 5s, enquanto aguarda confirmação) chamava renderPagamento()
+    // inteiro, que sempre comecava zerando a tela pro skeleton antes de buscar o
+    // status -- a pessoa via o QR code inteiro piscar pra uma tela cinza a cada
+    // tick, mesmo quando nada tinha mudado (nao estava gerando um Pix novo, so'
+    // a interface re-renderizando sem necessidade). `silencioso=true` (usado só
+    // pelas chamadas de polling, nunca por clique do usuário) pula o skeleton e,
+    // se o estado continuar o mesmo (ainda aguardando), nem toca no DOM -- só
+    // re-agenda o próximo tick. Só re-renderiza de verdade quando o estado muda
+    // (pago, erro real, etc.) ou quando é a pessoa quem pediu (clique em
+    // "Verificar novamente"/entrada normal na tela, silencioso=false).
+    async function renderPagamento(silencioso = false) {
       const rotulo = cabecalhoPasso(6, 'pagamento', 'Como vamos cobrar a recorrência?');
-      conteudo.innerHTML = `${rotulo}<div class="skeleton" style="height:160px;"></div>`;
+      if (!silencioso) conteudo.innerHTML = `${rotulo}<div class="skeleton" style="height:160px;"></div>`;
       let st;
       try { st = await chamarCheckout('status'); } catch { st = null; }
-      if (!st || !st.ok) { renderIndisponivel(); return; }
+      if (!st || !st.ok) {
+        if (silencioso) { if (pollingPagamento < 12) { pollingPagamento += 1; setTimeout(() => renderPagamento(true), 5000); } return; }
+        renderIndisponivel(); return;
+      }
 
       const a = st.assinatura;
       const voltouDoCheckout = new URLSearchParams(window.location.search).get('pagamento') === 'retorno';
@@ -470,6 +484,7 @@
           return;
         }
         if (pg && pg.status === 'pendente' && pg.qr_code_base64) {
+          if (silencioso) { if (pollingPagamento < 12) { pollingPagamento += 1; setTimeout(() => renderPagamento(true), 5000); } return; }
           renderPixRecorrencia(pg, a.periodicidade, a.valor);
           return;
         }
@@ -525,6 +540,7 @@
       // nesta mesma página; não existe mais "continuar para o pagamento"
       // nenhum lugar pra redirecionar).
       if (a && ['pendente', 'inadimplente', 'aguardando_pagamento'].includes(a.status_financeiro)) {
+        if (silencioso) { if (pollingPagamento < 12) { pollingPagamento += 1; setTimeout(() => renderPagamento(true), 5000); } return; }
         conteudo.innerHTML = `
           ${rotulo}
           <div class="card">
@@ -533,8 +549,8 @@
             ${LINK_VOLTAR}
           </div>`;
         ligarVoltar();
-        document.getElementById('btnVerificar').addEventListener('click', renderPagamento);
-        if (pollingPagamento < 12) { pollingPagamento += 1; setTimeout(renderPagamento, 5000); }
+        document.getElementById('btnVerificar').addEventListener('click', () => renderPagamento());
+        if (pollingPagamento < 12) { pollingPagamento += 1; setTimeout(() => renderPagamento(true), 5000); }
         return;
       }
 
@@ -614,8 +630,8 @@
         try { await navigator.clipboard.writeText(pg.qr_code || ''); document.getElementById('btnCopiarPixRecorrencia').textContent = 'Copiado!'; }
         catch { campo.select(); }
       });
-      document.getElementById('btnVerificarPixRecorrencia').addEventListener('click', renderPagamento);
-      if (pollingPagamento < 12) { pollingPagamento += 1; setTimeout(renderPagamento, 5000); }
+      document.getElementById('btnVerificarPixRecorrencia').addEventListener('click', () => renderPagamento());
+      if (pollingPagamento < 12) { pollingPagamento += 1; setTimeout(() => renderPagamento(true), 5000); }
     }
 
     // Payment Brick embutido (cartão — Preapproval não tem equivalente de
