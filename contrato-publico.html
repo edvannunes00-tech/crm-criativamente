@@ -477,6 +477,17 @@
       const a = st.assinatura;
       const voltouDoCheckout = new URLSearchParams(window.location.search).get('pagamento') === 'retorno';
 
+      // Pedido do dono (01/12): depois que o cliente já tem acesso à Área do
+      // Cliente, este link público de assinatura do contrato para de ser o
+      // lugar de gerir a recorrência em andamento (gerar Pix do mês, trocar
+      // forma de pagamento etc.) — manda direto pra lá. Só clientes que AINDA
+      // não foram convidados (tem_area_cliente=false) continuam vendo o fluxo
+      // de pagamento normal aqui, sem quebrar ninguém que ainda não migrou.
+      if (st.tem_area_cliente && a) {
+        conteudo.innerHTML = `<div class="card" style="text-align:center;"><div style="font-size:32px; margin-bottom:12px;">✓</div><p style="font-size:15px; font-weight:700;">Sua assinatura já está configurada</p><p class="text-muted mt-2" style="font-size:13.5px; line-height:1.6;">Faturas, forma de pagamento e suporte agora ficam na sua Área do Cliente.</p><a href="/cliente/" class="btn btn-primary btn-block mt-4">Ir para a Área do Cliente</a></div>`;
+        return;
+      }
+
       if (!st.configurado && !a) {
         conteudo.innerHTML = `${rotulo}<div class="card"><p style="font-size:14px; line-height:1.6;">${MSG_MOTIVO.pagamento_nao_configurado}</p></div>`;
         return;

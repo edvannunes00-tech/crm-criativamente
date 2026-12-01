@@ -150,6 +150,9 @@
 
     function renderAssinatura(a) {
       const semCartao = !a.provider_subscription_id;
+      const ehPix = a.metodo_escolhido === 'pix' && semCartao;
+      const pg = a.pix_mes_atual;
+      const pixPagoEsteMes = pg && (pg.status === 'aprovado' || pg.status === 'aprovada');
       return `
         <div class="card">
           <div class="topo-area">
@@ -161,12 +164,59 @@
           <div class="assin-linha"><span>Forma de pagamento</span><span>${a.metodo_escolhido === 'cartao' ? (a.provider_subscription_id ? 'Cartão (automático)' : 'Cartão') : a.metodo_escolhido === 'pix' ? 'Pix (mês a mês)' : '—'}</span></div>
           ${a.proxima_cobranca_em ? `<div class="assin-linha"><span>Próxima cobrança</span><span>${formatarData(a.proxima_cobranca_em)}</span></div>` : ''}
           ${a.site_status ? `<div class="assin-linha"><span>Site</span><span>${a.site_status === 'no_ar' ? 'No ar' : a.site_status === 'suspenso' ? 'Suspenso' : escapeHtml(a.site_status)}</span></div>` : ''}
+          ${ehPix ? `
+          <div class="assin-acoes">
+            ${pixPagoEsteMes
+              ? `<span class="text-muted" style="font-size:12.5px;align-self:center;">✓ Mensalidade de ${escapeHtml(pg.competencia)} paga via Pix</span>`
+              : `<button class="btn btn-primary btn-sm" data-pix-mes="${a.assinatura_id}">${pg ? 'Ver QR Code do Pix deste mês' : 'Gerar Pix deste mês'}</button>`}
+          </div>` : ''}
           ${semCartao ? `
           <div class="assin-acoes">
-            <button class="btn btn-primary btn-sm" data-cartao="${a.assinatura_id}" data-periodicidade="mensal">Cadastrar cartão (automático)</button>
+            <button class="btn btn-secondary btn-sm" data-cartao="${a.assinatura_id}" data-periodicidade="mensal">Cadastrar cartão (automático)</button>
             ${a.valor_anual ? `<button class="btn btn-secondary btn-sm" data-cartao="${a.assinatura_id}" data-periodicidade="anual">Assinar anual — ${formatarMoeda(a.valor_anual)}</button>` : ''}
           </div>` : ''}
         </div>`;
+    }
+
+    function abrirModalPix(assinaturaId) {
+      const overlay = document.createElement('div');
+      overlay.className = 'modal-overlay';
+      overlay.innerHTML = `
+        <div class="modal-card" style="text-align:center;">
+          <div class="assin-titulo" style="font-size:16px;">Pix da mensalidade</div>
+          <div id="pixCorpo"><div class="skeleton" style="height:160px;"></div></div>
+          <button class="btn btn-secondary btn-block" id="btnFecharPix" style="margin-top:10px;">Fechar</button>
+        </div>`;
+      document.body.appendChild(overlay);
+      document.getElementById('btnFecharPix').addEventListener('click', () => overlay.remove());
+      overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+
+      async function render() {
+        const corpo = document.getElementById('pixCorpo');
+        if (!corpo) return;
+        const r = await chamarCheckout('pix-mes', { assinatura_id: assinaturaId });
+        if (!r || !r.ok) {
+          corpo.innerHTML = `<p class="field-error">Não foi possível gerar o Pix agora. Tente de novo em instantes.</p>`;
+          return;
+        }
+        const pg = r.pagamento;
+        if (pg.status === 'aprovado' || pg.status === 'aprovada') {
+          corpo.innerHTML = `<div style="font-size:32px;margin:12px 0;">✓</div><p style="font-size:14px;">Mensalidade de ${escapeHtml(pg.competencia)} paga!</p>`;
+          setTimeout(() => { overlay.remove(); carregarArea(); }, 1500);
+          return;
+        }
+        corpo.innerHTML = `
+          <p style="font-size:13px;color:var(--gray-1);margin:0 0 10px;">${formatarMoeda(pg.valor)} — ${escapeHtml(pg.competencia)}</p>
+          ${pg.qr_code_base64 ? `<img src="data:image/png;base64,${pg.qr_code_base64}" style="width:220px;height:220px;margin:0 auto;display:block;border-radius:8px;" alt="QR Code Pix" />` : ''}
+          <textarea readonly style="width:100%;margin-top:10px;font-family:var(--font-mono);font-size:11px;height:60px;background:var(--black);color:var(--white);border:1px solid var(--line-strong);border-radius:var(--radius);padding:8px;">${escapeHtml(pg.qr_code || '')}</textarea>
+          <button class="btn btn-secondary btn-block mt-2" id="btnCopiarPix">Copiar código Pix</button>
+          <button class="btn btn-primary btn-block mt-2" id="btnVerificarPix">Verificar pagamento</button>`;
+        document.getElementById('btnCopiarPix').addEventListener('click', async () => {
+          try { await navigator.clipboard.writeText(pg.qr_code || ''); document.getElementById('btnCopiarPix').textContent = 'Copiado!'; } catch { /* sem clipboard */ }
+        });
+        document.getElementById('btnVerificarPix').addEventListener('click', render);
+      }
+      render();
     }
 
     function renderFaturas(faturas) {
@@ -262,6 +312,9 @@
           const valor = periodicidade === 'anual' ? a.valor_anual : a.valor;
           abrirModalCartao(a.assinatura_id, periodicidade, valor);
         });
+      });
+      document.querySelectorAll('[data-pix-mes]').forEach((btn) => {
+        btn.addEventListener('click', () => abrirModalPix(btn.dataset.pixMes));
       });
     }
 

@@ -179,9 +179,22 @@ Deno.serve(async (req: Request) => {
         }
       }
       const { data: dc } = await db.from("contrato_dados_cliente").select("assinatura_confirmada_em").eq("contrato_id", ctx.link.contrato_id).limit(1).maybeSingle();
+      // Área do Cliente (01/12): uma vez que o cliente ja' tem login la' (convite
+      // aceito), este link publico de assinatura do contrato para de ser o lugar
+      // de gerir a recorrencia em andamento -- a pagina decide isso olhando esta
+      // flag, sem duplicar nenhuma logica de pagamento aqui.
+      let temAreaCliente = false;
+      if (a) {
+        const { data: contratoDoLink } = await db.from("contratos").select("contato_id").eq("id", ctx.link.contrato_id).maybeSingle();
+        if (contratoDoLink?.contato_id) {
+          const { data: contatoDoLink } = await db.from("contatos").select("auth_user_id").eq("id", contratoDoLink.contato_id).maybeSingle();
+          temAreaCliente = Boolean(contatoDoLink?.auth_user_id);
+        }
+      }
       return json({
         ok: true,
         configurado: Boolean(mpToken && mpPublicKey),
+        tem_area_cliente: temAreaCliente,
         valores: { mensal: ctx.produto.recorrencia_valor_mensal, anual: ctx.produto.recorrencia_valor_anual },
         assinatura: a ? {
           periodicidade: a.periodicidade, valor: a.valor, status_financeiro: a.status_financeiro, proxima_cobranca_em: a.proxima_cobranca_em,

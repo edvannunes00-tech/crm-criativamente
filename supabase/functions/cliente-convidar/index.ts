@@ -61,19 +61,32 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Este cliente ja tem acesso a Area do Cliente." }, 409);
     }
 
-    const { data: inviteData, error: inviteError } = await supabaseAdmin.auth.admin.inviteUserByEmail(contato.email, {
-      data: { tipo: "cliente", nome: contato.nome },
-      redirectTo: `${req.headers.get("origin") ?? "https://crm.criativamentedigital.com.br"}/cliente/`,
-    });
-    if (inviteError) return jsonResponse({ error: inviteError.message }, 400);
-    if (!inviteData.user) return jsonResponse({ error: "Convite enviado, mas sem usuario retornado." }, 500);
+    // Se um convite anterior já criou o usuário no Auth mas falhou antes de
+    // vincular (ex.: bug corrigido em 01/12), não tenta convidar de novo
+    // (inviteUserByEmail recusa e-mail já cadastrado) -- só completa o vínculo.
+    const { data: userIdExistente } = await supabaseAdmin.rpc("auth_user_id_por_email", { p_email: contato.email });
+    let authUserId = userIdExistente ?? null;
 
-    const { error: linkErr } = await supabaseAdmin.from("contatos").update({ auth_user_id: inviteData.user.id }).eq("id", contato.id);
+    if (!authUserId) {
+      const { data: inviteData, error: inviteError } = await supabaseAdmin.auth.admin.inviteUserByEmail(contato.email, {
+        data: { tipo: "cliente", nome: contato.nome },
+        redirectTo: `${req.headers.get("origin") ?? "https://crm.criativamentedigital.com.br"}/cliente/`,
+      });
+      if (inviteError) return jsonResponse({ error: inviteError.message }, 400);
+      if (!inviteData.user) return jsonResponse({ error: "Convite enviado, mas sem usuario retornado." }, 500);
+      authUserId = inviteData.user.id;
+    }
+
+    // service_role so' tem SELECT em crm.contatos (bug real achado em producao,
+    // 01/12: um .update() direto aqui falhava com "permission denied for table
+    // contatos") -- usa a funcao SECURITY DEFINER estreita em vez de escrever
+    // direto na tabela.
+    const { error: linkErr } = await supabaseAdmin.rpc("vincular_login_cliente", { p_contato_id: contato.id, p_auth_user_id: authUserId });
     if (linkErr) {
       return jsonResponse({ error: `Convite enviado, mas falhou ao vincular o acesso: ${linkErr.message}` }, 207);
     }
 
-    return jsonResponse({ success: true, user_id: inviteData.user.id }, 200);
+    return jsonResponse({ success: true, user_id: authUserId }, 200);
   } catch (err) {
     return jsonResponse({ error: String(err) }, 500);
   }
