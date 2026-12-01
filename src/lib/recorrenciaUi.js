@@ -6,6 +6,7 @@
 import { supabase, SUPABASE_URL } from './supabaseClient.js';
 import { formatarMoeda, formatarData, escapeHtml, whatsappLink } from './format.js';
 import { cancelarRecorrencia, abrirLinkContrato } from './contratoLinks.js';
+import { confirmarAcao, avisar } from './confirmModal.js';
 
 // Área do Cliente (01/12): convite por e-mail, mesmo padrão de convidar-usuario
 // (staff), só que pra um CONTATO -- a Edge Function nunca cria linha em
@@ -61,7 +62,25 @@ export async function renderBlocoRecorrencia(container, { filtro, podeCancelar, 
   const { data: contatosInfo } = await supabase.from('contatos').select('id, email, auth_user_id').in('id', contatoIds);
   const contatoPorId = new Map((contatosInfo || []).map((c) => [c.id, c]));
 
-  container.innerHTML = recs.map((r) => {
+  // Pedido do dono (01/12): canceladas/encerradas ficam ocultas por padrão
+  // (mesmo padrão já usado em outro projeto desta sessão) -- um "painelzinho"
+  // resume quantas estão ativas, com botão pra reexibir as antigas quando
+  // precisar conferir histórico.
+  const vivos = recs.filter((r) => !['cancelado', 'encerrado'].includes(r.status_financeiro));
+  const canceladas = recs.filter((r) => ['cancelado', 'encerrado'].includes(r.status_financeiro));
+  const mostrarCanceladas = container.dataset.mostrarCanceladas === '1';
+  const visiveis = mostrarCanceladas ? recs : vivos;
+
+  const painelResumo = recs.length > 1 ? `
+    <div class="card mb-4" style="padding:var(--space-3) var(--space-4);">
+      <div class="flex items-center gap-4" style="flex-wrap:wrap;">
+        <span class="mono-label">Assinaturas</span>
+        <span class="badge dot-sucesso"><span class="dot"></span>${vivos.length} ativa${vivos.length === 1 ? '' : 's'}</span>
+        ${canceladas.length ? `<span class="badge dot-neutro"><span class="dot"></span>${canceladas.length} cancelada${canceladas.length === 1 ? '' : 's'}</span>` : ''}
+      </div>
+    </div>` : '';
+
+  const listaHtml = visiveis.map((r) => {
     const cobrancas = (cobs || []).filter((c) => c.assinatura_id === r.id).slice(0, 5);
     const viva = !['cancelado', 'encerrado'].includes(r.status_financeiro);
     const linkAtivo = (linksAtivos || []).find((l) => l.contrato_id === r.contrato_id);
@@ -102,6 +121,17 @@ export async function renderBlocoRecorrencia(container, { filtro, podeCancelar, 
       </div>`;
   }).join('');
 
+  const botaoToggle = canceladas.length ? `
+    <button class="btn btn-ghost btn-sm" id="btnToggleCanceladas">${mostrarCanceladas ? 'Ocultar canceladas/encerradas' : `Ver também ${canceladas.length} cancelada${canceladas.length === 1 ? '' : 's'}/encerrada${canceladas.length === 1 ? '' : 's'}`}</button>` : '';
+
+  container.innerHTML = `${painelResumo}${listaHtml}${botaoToggle}`;
+
+  const btnToggle = container.querySelector('#btnToggleCanceladas');
+  if (btnToggle) btnToggle.addEventListener('click', () => {
+    container.dataset.mostrarCanceladas = mostrarCanceladas ? '0' : '1';
+    renderBlocoRecorrencia(container, { filtro, podeCancelar, linkContrato, aoAlterar });
+  });
+
   container.querySelectorAll('[data-cancelar-rec]').forEach((btn) => btn.addEventListener('click', async () => {
     const motivo = prompt('Motivo do cancelamento (opcional):');
     if (motivo === null) return;
@@ -124,15 +154,20 @@ export async function renderBlocoRecorrencia(container, { filtro, podeCancelar, 
   }));
 
   container.querySelectorAll('[data-convidar-cliente]').forEach((btn) => btn.addEventListener('click', async () => {
-    if (!confirm('Enviar um e-mail de convite pra esse cliente criar a senha e acessar a Área do Cliente (faturas, trocar forma de pagamento, assinar anual)?')) return;
+    const confirmou = await confirmarAcao({
+      titulo: 'Convidar p/ Área do Cliente',
+      corpo: 'Enviar um e-mail de convite pra esse cliente criar a senha e acessar a Área do Cliente (faturas, trocar forma de pagamento, assinar anual)?',
+      textoConfirmar: 'Enviar convite',
+    });
+    if (!confirmou) return;
     const rotulo = btn.textContent; btn.disabled = true; btn.textContent = 'Enviando...';
     try {
       const r = await convidarParaAreaDoCliente(btn.dataset.convidarCliente);
-      if (r && r.error) { alert(r.error); btn.disabled = false; btn.textContent = rotulo; return; }
+      if (r && r.error) { await avisar({ titulo: 'Não foi possível convidar', corpo: r.error }); btn.disabled = false; btn.textContent = rotulo; return; }
       btn.textContent = 'Convite enviado!';
       setTimeout(() => { renderBlocoRecorrencia(container, { filtro, podeCancelar, linkContrato, aoAlterar }); }, 1200);
     } catch (err) {
-      alert('Não foi possível enviar o convite: ' + err.message);
+      await avisar({ titulo: 'Não foi possível convidar', corpo: 'Não foi possível enviar o convite: ' + err.message });
       btn.disabled = false; btn.textContent = rotulo;
     }
   }));

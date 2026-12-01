@@ -1,4 +1,16 @@
-# Status do projeto — atualizado em 30/11/2026
+# Status do projeto — atualizado em 01/12/2026
+
+## Área do Cliente: ajustes de revisão (popup nativo, histórico oculto, bug da assinatura pulada)
+
+**Pedidos do dono depois de testar**: (1) popup nativo do navegador (`confirm`/`alert`) ao convidar cliente fugia do padrão visual; (2) cobranças/recorrências canceladas deveriam ficar ocultas por padrão, com botão pra reexibir + um resuminho de quantas estão ativas; (3) o contrato da Priscila continuava "aguardando assinatura" mesmo paga.
+- **Popup nativo corrigido**: novo `src/lib/confirmModal.js` (`confirmarAcao`/`avisar`), mesmo padrão visual do modal "Convidar Usuário" já existente (`configuracoes.html`) — substituído no fluxo de convite (`recorrenciaUi.js`). Os demais `confirm()`/`prompt()` nativos (cancelar recorrência, reenviar link, marcar site) são um padrão pré-existente no projeto, não mexidos nesta rodada (fora do pedido específico).
+- **Canceladas/encerradas ocultas por padrão** (`renderBlocoRecorrencia`, `recorrenciaUi.js`): só mostra as recorrências "vivas"; se houver canceladas, aparece "Ver também N cancelada(s)/encerrada(s)" pra reexibir (estado guardado no próprio elemento, `data-mostrar-canceladas`). Quando há mais de 1 recorrência no total, um painel resumo aparece no topo ("X ativa(s) · Y cancelada(s)").
+- **Bug real corrigido (causa raiz do "aguardando assinatura")**: a assinatura eletrônica do contrato (`renderAssinatura`, etapa separada do pagamento — "Falta só isso") só era verificada dentro do caminho "Pix do mês já aprovado". Quando o mês virava antes da pessoa assinar (1ª visita do mês seguinte, ainda sem Pix gerado pro novo mês), a página pulava direto pra "gerar Pix deste mês" e nunca mais pedia a assinatura — por isso o contrato da Priscila ficou travado em "aguardando assinatura" mesmo com a mensalidade de novembro paga. Corrigido: agora a checagem (`status_financeiro === 'ativo' && !assinou_contrato` → mostra a tela de assinatura) roda ANTES de entrar no fluxo específico de Pix/cartão, vale pros dois métodos, não só quando há um Pix do mês aprovado.
+- **Ajuste no redirect pra Área do Cliente** (feito mais cedo no mesmo dia): só redireciona quando o contrato JÁ foi assinado (`assinou_contrato`), não só por ter acesso à Área do Cliente — senão esconderia a etapa de assinatura pra sempre de quem ainda não assinou.
+- Arquivos: `src/lib/confirmModal.js` (novo), `src/lib/recorrenciaUi.js`, `contrato-publico.html`. Nenhuma migration.
+- **Pendente/observação pro dono**: o e-mail de convite da Área do Cliente hoje é o template PADRÃO do Supabase Auth (genérico, sem a marca Criativamente) — não existe API/MCP pra configurar os templates de e-mail do Supabase Auth automaticamente (confirmado antes, mesma limitação dos e-mails de confirmação/recuperação de senha). Preparei um HTML pronto no estilo da marca pra ele colar manualmente no Dashboard (Authentication → Email Templates → Invite user).
+
+
 
 ## Popup de confirmação ao escolher Pix
 

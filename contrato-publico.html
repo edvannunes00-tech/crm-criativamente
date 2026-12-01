@@ -483,13 +483,30 @@
       // forma de pagamento etc.) — manda direto pra lá. Só clientes que AINDA
       // não foram convidados (tem_area_cliente=false) continuam vendo o fluxo
       // de pagamento normal aqui, sem quebrar ninguém que ainda não migrou.
-      if (st.tem_area_cliente && a) {
+      // IMPORTANTE: só depois de ASSINAR o contrato de verdade (assinou_contrato)
+      // — bug real evitado aqui: a Priscila pagou mas nunca chegou a desenhar a
+      // assinatura eletrônica (etapa separada, "Falta só isso"); se o redirect
+      // ignorasse isso, essa etapa ficaria escondida pra sempre e o contrato
+      // nunca sairia de "aguardando assinatura".
+      if (st.tem_area_cliente && a && st.assinou_contrato) {
         conteudo.innerHTML = `<div class="card" style="text-align:center;"><div style="font-size:32px; margin-bottom:12px;">✓</div><p style="font-size:15px; font-weight:700;">Sua assinatura já está configurada</p><p class="text-muted mt-2" style="font-size:13.5px; line-height:1.6;">Faturas, forma de pagamento e suporte agora ficam na sua Área do Cliente.</p><a href="/cliente/" class="btn btn-primary btn-block mt-4">Ir para a Área do Cliente</a></div>`;
         return;
       }
 
       if (!st.configurado && !a) {
         conteudo.innerHTML = `${rotulo}<div class="card"><p style="font-size:14px; line-height:1.6;">${MSG_MOTIVO.pagamento_nao_configurado}</p></div>`;
+        return;
+      }
+
+      // Bug real evitado aqui (achado via caso da Priscila, 01/12): a checagem
+      // de assinatura eletrônica ficava só dentro do caminho "Pix do mês já
+      // aprovado" — se o mês virasse antes dela assinar (1ª visita do mês
+      // seguinte, sem pix_mes_atual ainda), a página pulava direto pra "gerar
+      // Pix deste mês" e nunca mais pedia a assinatura. Já teve pelo menos uma
+      // cobrança aprovada (status_financeiro 'ativo') + ainda não assinou =
+      // sempre pede a assinatura primeiro, não importa o método/mês.
+      if (a && a.status_financeiro === 'ativo' && !st.assinou_contrato) {
+        renderAssinatura(true);
         return;
       }
 
@@ -501,7 +518,6 @@
       if (a && a.metodo === 'pix' && !['cancelado', 'encerrado'].includes(a.status_financeiro)) {
         const pg = st.pix_mes_atual;
         if (pg && pg.status === 'aprovado') {
-          if (!st.assinou_contrato) { renderAssinatura(true); return; }
           conteudo.innerHTML = `<div class="card" style="text-align:center;"><div style="font-size:32px; margin-bottom:12px;">✓</div><p style="font-size:15px; font-weight:700;">Mensalidade de ${pg.competencia} paga (Pix)</p><p class="text-muted mt-2" style="font-size:13.5px; line-height:1.6;">A cobrança do próximo mês é gerada automaticamente — basta voltar a este mesmo link quando chegar a hora.</p></div>`;
           return;
         }
