@@ -4,13 +4,15 @@
 // ------------------------------------------------------------
 // Convida um CONTATO (cliente, ex: Priscila Lopes) pra Area do Cliente
 // (login separado, sem nenhum acesso ao CRM interno -- nunca cria linha em
-// crm.empresa_usuarios). Dispara o convite oficial do Supabase Auth (e-mail
-// real, cliente define a propria senha no primeiro acesso) e, diferente do
-// fluxo de convite de STAFF (convidar-usuario), ja vincula
-// crm.contatos.auth_user_id na mesma chamada -- nao depende de nenhum
-// trigger/metadata pra completar o vinculo depois.
+// crm.empresa_usuarios). Pedido do dono (01/12): o e-mail nativo do Supabase
+// Auth (inviteUserByEmail) e' generico/sem marca e nao da pra customizar por
+// API (so' pelo Dashboard). Por isso aqui, igual aos demais e-mails do CRM
+// (email-enviar, contrato-*), o convite e' gerado via generateLink (cria o
+// usuario no Auth e devolve o link, sem mandar e-mail nenhum) e enviado pelo
+// MESMO template/Resend compartilhado (_shared/email.ts).
 // ============================================================
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { SITE_URL, EMAIL_RE, templateAviso, enviarResend } from "./_shared/email.ts";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -27,6 +29,10 @@ Deno.serve(async (req: Request) => {
 
   try {
     if (req.method !== "POST") return jsonResponse({ error: "Metodo nao permitido" }, 405);
+
+    const apiKey = Deno.env.get("RESEND_API_KEY");
+    const from = Deno.env.get("RESEND_FROM_EMAIL");
+    if (!apiKey || !from) return jsonResponse({ error: "E-mail nao configurado neste ambiente." }, 503);
 
     const authHeader = req.headers.get("Authorization") ?? "";
     const jwt = authHeader.replace("Bearer ", "");
@@ -50,7 +56,7 @@ Deno.serve(async (req: Request) => {
     const { data: contato, error: contatoErr } = await supabaseAdmin
       .from("contatos").select("id, nome, email, empresa_id, auth_user_id").eq("id", contato_id).maybeSingle();
     if (contatoErr || !contato) return jsonResponse({ error: "Contato nao encontrado" }, 404);
-    if (!contato.email) return jsonResponse({ error: "Este contato nao tem e-mail cadastrado." }, 400);
+    if (!contato.email || !EMAIL_RE.test(contato.email)) return jsonResponse({ error: "Este contato nao tem e-mail valido cadastrado." }, 400);
 
     const { data: podeEditar, error: permError } = await supabaseAdmin.rpc("tem_permissao", {
       p_usuario_id: userData.user.id, p_empresa_id: contato.empresa_id, p_modulo_chave: "contratos", p_acao: "editar",
@@ -61,29 +67,40 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: "Este cliente ja tem acesso a Area do Cliente." }, 409);
     }
 
-    // Se um convite anterior já criou o usuário no Auth mas falhou antes de
-    // vincular (ex.: bug corrigido em 01/12), não tenta convidar de novo
-    // (inviteUserByEmail recusa e-mail já cadastrado) -- só completa o vínculo.
-    const { data: userIdExistente } = await supabaseAdmin.rpc("auth_user_id_por_email", { p_email: contato.email });
-    let authUserId = userIdExistente ?? null;
+    const redirectTo = `${req.headers.get("origin") ?? SITE_URL}/cliente/`;
 
-    if (!authUserId) {
-      const { data: inviteData, error: inviteError } = await supabaseAdmin.auth.admin.inviteUserByEmail(contato.email, {
-        data: { tipo: "cliente", nome: contato.nome },
-        redirectTo: `${req.headers.get("origin") ?? "https://crm.criativamentedigital.com.br"}/cliente/`,
-      });
-      if (inviteError) return jsonResponse({ error: inviteError.message }, 400);
-      if (!inviteData.user) return jsonResponse({ error: "Convite enviado, mas sem usuario retornado." }, 500);
-      authUserId = inviteData.user.id;
+    // generateLink cria o usuario no Auth (se ainda nao existir) e devolve o
+    // link de ativacao SEM mandar nenhum e-mail -- quem manda e' o Resend logo
+    // abaixo, com o template da marca. Se um convite anterior ja tinha criado
+    // o usuario mas falhou antes de vincular (bug corrigido em 01/12),
+    // generateLink reaproveita o mesmo usuario normalmente.
+    const { data: linkData, error: linkGenErr } = await supabaseAdmin.auth.admin.generateLink({
+      type: "invite",
+      email: contato.email,
+      options: { redirectTo, data: { tipo: "cliente", nome: contato.nome } },
+    });
+    if (linkGenErr || !linkData?.user) return jsonResponse({ error: linkGenErr?.message ?? "Nao foi possivel gerar o convite." }, 400);
+    const authUserId = linkData.user.id;
+    const actionLink = linkData.properties?.action_link;
+    if (!actionLink) return jsonResponse({ error: "Convite gerado sem link de ativacao." }, 500);
+
+    const primeiroNome = (contato.nome ?? "").trim().split(/\s+/)[0] || "";
+    const corpoHtml = `<p style="margin:0 0 12px;">${primeiroNome ? `Olá, ${primeiroNome}!` : "Olá!"}</p><p style="margin:0 0 12px;">Sua Área do Cliente está pronta. Crie sua senha pra acompanhar suas faturas, trocar a forma de pagamento e falar com a gente — tudo num só lugar.</p>`;
+    const html = templateAviso("Sua Área do Cliente está pronta", "Sua Área do Cliente está pronta", corpoHtml, { label: "Criar minha senha", url: actionLink });
+
+    try {
+      await enviarResend(apiKey, from, contato.email, "Sua Área do Cliente — Criativamente", html);
+    } catch {
+      return jsonResponse({ error: "Nao foi possivel enviar o e-mail de convite agora." }, 502);
     }
 
     // service_role so' tem SELECT em crm.contatos (bug real achado em producao,
     // 01/12: um .update() direto aqui falhava com "permission denied for table
     // contatos") -- usa a funcao SECURITY DEFINER estreita em vez de escrever
     // direto na tabela.
-    const { error: linkErr } = await supabaseAdmin.rpc("vincular_login_cliente", { p_contato_id: contato.id, p_auth_user_id: authUserId });
-    if (linkErr) {
-      return jsonResponse({ error: `Convite enviado, mas falhou ao vincular o acesso: ${linkErr.message}` }, 207);
+    const { error: vincularErr } = await supabaseAdmin.rpc("vincular_login_cliente", { p_contato_id: contato.id, p_auth_user_id: authUserId });
+    if (vincularErr) {
+      return jsonResponse({ error: `Convite enviado, mas falhou ao vincular o acesso: ${vincularErr.message}` }, 207);
     }
 
     return jsonResponse({ success: true, user_id: authUserId }, 200);
