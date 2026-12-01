@@ -3,9 +3,22 @@
 // Somente leitura + cancelamento (que passa pela Edge Function, nunca direto no banco).
 // Mostra status do CONTRATO e status FINANCEIRO separados.
 // ============================================================
-import { supabase } from './supabaseClient.js';
+import { supabase, SUPABASE_URL } from './supabaseClient.js';
 import { formatarMoeda, formatarData, escapeHtml, whatsappLink } from './format.js';
 import { cancelarRecorrencia, abrirLinkContrato } from './contratoLinks.js';
+
+// Área do Cliente (01/12): convite por e-mail, mesmo padrão de convidar-usuario
+// (staff), só que pra um CONTATO -- a Edge Function nunca cria linha em
+// empresa_usuarios, então esse login nunca enxerga o CRM interno.
+async function convidarParaAreaDoCliente(contatoId) {
+  const { data: { session } } = await supabase.auth.getSession();
+  const resp = await fetch(`${SUPABASE_URL}/functions/v1/cliente-convidar`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...(session ? { Authorization: `Bearer ${session.access_token}` } : {}) },
+    body: JSON.stringify({ contato_id: contatoId }),
+  });
+  return resp.json();
+}
 
 const FIN_LABEL = { aguardando_pagamento: 'Aguardando pagamento', ativo: 'Em dia', pendente: 'Pagamento pendente', inadimplente: 'Inadimplente', cancelado: 'Cancelado', encerrado: 'Encerrado' };
 const FIN_BADGE = { aguardando_pagamento: 'dot-neutro', ativo: 'dot-sucesso', pendente: 'dot-info', inadimplente: 'dot-erro', cancelado: 'dot-neutro', encerrado: 'dot-neutro' };
@@ -44,16 +57,23 @@ export async function renderBlocoRecorrencia(container, { filtro, podeCancelar, 
   const { data: linksAtivos } = await supabase.from('contrato_links').select('id, contrato_id, status, created_at')
     .in('contrato_id', contratoIds).in('status', ['ativo', 'dados_confirmados', 'confirmado']).is('excluido_em', null).order('created_at', { ascending: false });
 
+  const contatoIds = [...new Set(recs.map((r) => r.contato_id))];
+  const { data: contatosInfo } = await supabase.from('contatos').select('id, email, auth_user_id').in('id', contatoIds);
+  const contatoPorId = new Map((contatosInfo || []).map((c) => [c.id, c]));
+
   container.innerHTML = recs.map((r) => {
     const cobrancas = (cobs || []).filter((c) => c.assinatura_id === r.id).slice(0, 5);
     const viva = !['cancelado', 'encerrado'].includes(r.status_financeiro);
     const linkAtivo = (linksAtivos || []).find((l) => l.contrato_id === r.contrato_id);
+    const contatoInfo = contatoPorId.get(r.contato_id);
     return `
       <div class="card mb-4" data-rec="${r.id}">
         <div class="flex items-center justify-between mb-2">
           <span class="mono-label">${r.plano === 'gestao_trafego' ? 'Gestão de tráfego pago' : 'Manutenção do site'}${linkContrato ? ` — <a href="/ficha-contrato.html?id=${r.contrato_id}" style="color:var(--white); text-decoration:underline;">${escapeHtml(r.contrato_titulo || 'contrato')}</a>` : ''}</span>
           <span class="flex gap-2">
             ${podeCancelar && viva && linkAtivo ? `<button class="btn btn-secondary btn-sm" data-reenviar-link="${linkAtivo.id}" data-contato-rec="${r.contato_id}">Reenviar link de pagamento</button>` : ''}
+            ${podeCancelar && viva && contatoInfo && !contatoInfo.auth_user_id ? `<button class="btn btn-secondary btn-sm" data-convidar-cliente="${r.contato_id}" ${contatoInfo.email ? '' : 'disabled title="Contato sem e-mail cadastrado"'}>Convidar p/ Área do Cliente</button>` : ''}
+            ${podeCancelar && viva && contatoInfo && contatoInfo.auth_user_id ? `<span class="text-muted" style="font-size:11.5px;align-self:center;">✓ Tem acesso à Área do Cliente</span>` : ''}
             ${podeCancelar && viva ? `<button class="btn btn-secondary btn-sm" data-cancelar-rec="${r.id}" style="color:var(--status-erro);">Cancelar recorrência</button>` : ''}
           </span>
         </div>
@@ -101,6 +121,20 @@ export async function renderBlocoRecorrencia(container, { filtro, podeCancelar, 
     }
     await renderBlocoRecorrencia(container, { filtro, podeCancelar, linkContrato, aoAlterar });
     if (aoAlterar) aoAlterar();
+  }));
+
+  container.querySelectorAll('[data-convidar-cliente]').forEach((btn) => btn.addEventListener('click', async () => {
+    if (!confirm('Enviar um e-mail de convite pra esse cliente criar a senha e acessar a Área do Cliente (faturas, trocar forma de pagamento, assinar anual)?')) return;
+    const rotulo = btn.textContent; btn.disabled = true; btn.textContent = 'Enviando...';
+    try {
+      const r = await convidarParaAreaDoCliente(btn.dataset.convidarCliente);
+      if (r && r.error) { alert(r.error); btn.disabled = false; btn.textContent = rotulo; return; }
+      btn.textContent = 'Convite enviado!';
+      setTimeout(() => { renderBlocoRecorrencia(container, { filtro, podeCancelar, linkContrato, aoAlterar }); }, 1200);
+    } catch (err) {
+      alert('Não foi possível enviar o convite: ' + err.message);
+      btn.disabled = false; btn.textContent = rotulo;
+    }
   }));
 
   container.querySelectorAll('[data-reenviar-link]').forEach((btn) => btn.addEventListener('click', async () => {
